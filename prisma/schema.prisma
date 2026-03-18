@@ -1,0 +1,466 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────
+
+enum UserRole {
+  USER
+  AGENT
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum UserStatus {
+  PENDING_VERIFICATION
+  ACTIVE
+  FROZEN
+  SUSPENDED
+  CLOSED
+}
+
+enum TransactionType {
+  PURCHASE
+  TRADE
+  CASHOUT
+  FEE
+  MINT
+  BURN
+  REFUND
+  ADJUSTMENT
+}
+
+enum TransactionStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  CANCELLED
+  EXPIRED
+}
+
+enum LedgerEntryType {
+  DEBIT
+  CREDIT
+}
+
+enum CashoutStatus {
+  PENDING
+  UNDER_REVIEW
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum TradeStatus {
+  PENDING
+  ACCEPTED
+  COMPLETED
+  REJECTED
+  CANCELLED
+  EXPIRED
+}
+
+enum SystemAccountType {
+  PLATFORM_RESERVE
+  PLATFORM_FEE
+  PLATFORM_CASHOUT_LIABILITY
+  PLATFORM_ESCROW
+}
+
+enum FeeType {
+  PURCHASE
+  TRADE
+  CASHOUT
+}
+
+enum ChatMessageStatus {
+  SENT
+  DELIVERED
+  READ
+}
+
+enum NotificationType {
+  TRADE_REQUEST
+  TRADE_ACCEPTED
+  TRADE_REJECTED
+  TRADE_COMPLETED
+  TRADE_CANCELLED
+  CASHOUT_SUBMITTED
+  CASHOUT_APPROVED
+  CASHOUT_REJECTED
+  CASHOUT_COMPLETED
+  TOKENS_RECEIVED
+  TOKENS_PURCHASED
+  SYSTEM_ANNOUNCEMENT
+  CHAT_MESSAGE
+}
+
+// ─── Models ──────────────────────────────────────────────────────────
+
+model User {
+  id                String     @id @default(cuid())
+  email             String     @unique
+  username          String     @unique
+  passwordHash      String     @map("password_hash")
+  displayName       String     @map("display_name")
+  avatarUrl         String?    @map("avatar_url")
+  role              UserRole   @default(USER)
+  status            UserStatus @default(PENDING_VERIFICATION)
+  countryCode       String     @map("country_code") @db.VarChar(2)
+  currencyCode      String     @map("currency_code") @db.VarChar(3)
+  preferredCurrency String     @default("USD") @map("preferred_currency")
+  emailVerified     DateTime?  @map("email_verified")
+  lastLoginAt       DateTime?  @map("last_login_at")
+  lastActiveAt      DateTime?  @map("last_active_at")
+  createdAt         DateTime   @default(now()) @map("created_at")
+  updatedAt         DateTime   @updatedAt @map("updated_at")
+
+  country            Country          @relation(fields: [countryCode], references: [code])
+  wallet             Wallet?
+  agentProfile       AgentProfile?
+  beneficiaries      Beneficiary[]    @relation("AgentBeneficiaries")
+  tradesSent         Trade[]          @relation("TradesSent")
+  tradesReceived     Trade[]          @relation("TradesReceived")
+  cashouts           CashoutRequest[]
+  notifications      Notification[]
+  chatMessagesSent   ChatMessage[]    @relation("MessagesSent")
+  chatParticipations ChatParticipant[]
+  sessions           Session[]
+  ledgerEntries      LedgerEntry[]
+
+  @@index([email])
+  @@index([countryCode])
+  @@index([status])
+  @@map("users")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  userId       String   @map("user_id")
+  sessionToken String   @unique @map("session_token")
+  expiresAt    DateTime @map("expires_at")
+  ipAddress    String?  @map("ip_address")
+  userAgent    String?  @map("user_agent")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model Wallet {
+  id        String   @id @default(cuid())
+  userId    String   @unique @map("user_id")
+  balance   Decimal  @default(0) @db.Decimal(20, 8)
+  frozen    Decimal  @default(0) @db.Decimal(20, 8)
+  version   Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("wallets")
+}
+
+model Country {
+  code              String  @id @db.VarChar(2)
+  name              String
+  currencyCode      String  @map("currency_code") @db.VarChar(3)
+  currencySymbol    String  @map("currency_symbol") @db.VarChar(5)
+  cashoutEnabled    Boolean @default(false) @map("cashout_enabled")
+  purchaseEnabled   Boolean @default(true) @map("purchase_enabled")
+  tradeEnabled      Boolean @default(true) @map("trade_enabled")
+  minPurchaseTokens Decimal @default(1) @map("min_purchase_tokens") @db.Decimal(20, 8)
+  maxPurchaseTokens Decimal @default(10000) @map("max_purchase_tokens") @db.Decimal(20, 8)
+  minCashoutTokens  Decimal @default(10) @map("min_cashout_tokens") @db.Decimal(20, 8)
+  maxCashoutTokens  Decimal @default(5000) @map("max_cashout_tokens") @db.Decimal(20, 8)
+
+  users             User[]
+
+  @@map("countries")
+}
+
+model SystemAccount {
+  id        String            @id @default(cuid())
+  type      SystemAccountType @unique
+  balance   Decimal           @default(0) @db.Decimal(20, 8)
+  version   Int               @default(0)
+  createdAt DateTime          @default(now()) @map("created_at")
+  updatedAt DateTime          @updatedAt @map("updated_at")
+
+  @@map("system_accounts")
+}
+
+model FeeConfig {
+  id         String   @id @default(cuid())
+  feeType    FeeType  @unique @map("fee_type")
+  percentage Decimal  @db.Decimal(5, 4)
+  minFee     Decimal  @default(0) @map("min_fee") @db.Decimal(20, 8)
+  maxFee     Decimal? @map("max_fee") @db.Decimal(20, 8)
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@map("fee_configs")
+}
+
+model AgentProfile {
+  id                      String    @id @default(cuid())
+  userId                  String    @unique @map("user_id")
+  businessName            String    @map("business_name")
+  businessAddress         String?   @map("business_address")
+  businessPhone           String?   @map("business_phone")
+  licenseNumber           String?   @map("license_number")
+  commissionRate          Decimal   @default(0) @map("commission_rate") @db.Decimal(5, 4)
+  dailyTransactionLimit   Decimal   @default(50000) @map("daily_transaction_limit") @db.Decimal(20, 8)
+  monthlyTransactionLimit Decimal   @default(500000) @map("monthly_transaction_limit") @db.Decimal(20, 8)
+  isVerified              Boolean   @default(false) @map("is_verified")
+  verifiedAt              DateTime? @map("verified_at")
+  verifiedBy              String?   @map("verified_by")
+  totalTransactions       Int       @default(0) @map("total_transactions")
+  totalVolume             Decimal   @default(0) @map("total_volume") @db.Decimal(20, 8)
+  createdAt               DateTime  @default(now()) @map("created_at")
+  updatedAt               DateTime  @updatedAt @map("updated_at")
+
+  user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("agent_profiles")
+}
+
+model Beneficiary {
+  id           String   @id @default(cuid())
+  agentId      String   @map("agent_id")
+  firstName    String   @map("first_name")
+  lastName     String   @map("last_name")
+  email        String?
+  phone        String?
+  countryCode  String   @map("country_code") @db.VarChar(2)
+  currencyCode String   @map("currency_code") @db.VarChar(3)
+  notes        String?
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  agent        User     @relation("AgentBeneficiaries", fields: [agentId], references: [id])
+
+  @@index([agentId])
+  @@index([countryCode])
+  @@map("beneficiaries")
+}
+
+model AgentFeeConfig {
+  id           String   @id @default(cuid())
+  agentId      String?  @map("agent_id")
+  purchaseRate Decimal  @map("purchase_rate") @db.Decimal(5, 4)
+  tradeRate    Decimal  @map("trade_rate") @db.Decimal(5, 4)
+  cashoutRate  Decimal  @map("cashout_rate") @db.Decimal(5, 4)
+  isDefault    Boolean  @default(false) @map("is_default")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@index([agentId])
+  @@index([isDefault, isActive])
+  @@map("agent_fee_configs")
+}
+
+model LedgerTransaction {
+  id            String            @id @default(cuid())
+  type          TransactionType
+  status        TransactionStatus @default(PENDING)
+  referenceId   String?           @map("reference_id")
+  referenceType String?           @map("reference_type")
+  description   String?
+  metadata      Json?
+  createdAt     DateTime          @default(now()) @map("created_at")
+  updatedAt     DateTime          @updatedAt @map("updated_at")
+
+  entries       LedgerEntry[]
+
+  @@index([type])
+  @@index([status])
+  @@index([referenceId, referenceType])
+  @@index([createdAt])
+  @@map("ledger_transactions")
+}
+
+model LedgerEntry {
+  id              String          @id @default(cuid())
+  transactionId   String          @map("transaction_id")
+  type            LedgerEntryType
+  amount          Decimal         @db.Decimal(20, 8)
+  balanceBefore   Decimal         @map("balance_before") @db.Decimal(20, 8)
+  balanceAfter    Decimal         @map("balance_after") @db.Decimal(20, 8)
+  walletId        String?         @map("wallet_id")
+  userId          String?         @map("user_id")
+  systemAccountId String?         @map("system_account_id")
+  description     String?
+  createdAt       DateTime        @default(now()) @map("created_at")
+
+  transaction     LedgerTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  user            User?             @relation(fields: [userId], references: [id])
+
+  @@index([transactionId])
+  @@index([walletId])
+  @@index([userId])
+  @@index([systemAccountId])
+  @@index([createdAt])
+  @@map("ledger_entries")
+}
+
+model Trade {
+  id             String      @id @default(cuid())
+  senderId       String      @map("sender_id")
+  receiverId     String      @map("receiver_id")
+  beneficiaryId  String?     @map("beneficiary_id")
+  tokenAmount    Decimal     @map("token_amount") @db.Decimal(20, 8)
+  feeAmount      Decimal     @default(0) @map("fee_amount") @db.Decimal(20, 8)
+  netAmount      Decimal     @map("net_amount") @db.Decimal(20, 8)
+  status         TradeStatus @default(PENDING)
+  note           String?
+  expiresAt      DateTime?   @map("expires_at")
+  completedAt    DateTime?   @map("completed_at")
+  cancelledAt    DateTime?   @map("cancelled_at")
+  createdAt      DateTime    @default(now()) @map("created_at")
+  updatedAt      DateTime    @updatedAt @map("updated_at")
+
+  sender         User        @relation("TradesSent", fields: [senderId], references: [id])
+  receiver       User        @relation("TradesReceived", fields: [receiverId], references: [id])
+
+  @@index([senderId])
+  @@index([receiverId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("trades")
+}
+
+model CashoutRequest {
+  id              String        @id @default(cuid())
+  userId          String        @map("user_id")
+  tokenAmount     Decimal       @map("token_amount") @db.Decimal(20, 8)
+  feeAmount       Decimal       @default(0) @map("fee_amount") @db.Decimal(20, 8)
+  netTokens       Decimal       @map("net_tokens") @db.Decimal(20, 8)
+  fxRateAtRequest Decimal       @map("fx_rate_at_request") @db.Decimal(20, 8)
+  localAmount     Decimal       @map("local_amount") @db.Decimal(20, 2)
+  currencyCode    String        @map("currency_code") @db.VarChar(3)
+  status          CashoutStatus @default(PENDING)
+  adminNote       String?       @map("admin_note")
+  processedAt     DateTime?     @map("processed_at")
+  completedAt     DateTime?     @map("completed_at")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  user            User          @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("cashout_requests")
+}
+
+model FxRate {
+  id           String   @id @default(cuid())
+  baseCurrency String   @map("base_currency") @db.VarChar(3)
+  currency     String   @db.VarChar(3)
+  rate         Decimal  @db.Decimal(20, 8)
+  source       String
+  fetchedAt    DateTime @map("fetched_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@unique([baseCurrency, currency, fetchedAt])
+  @@index([baseCurrency, currency])
+  @@index([fetchedAt])
+  @@map("fx_rates")
+}
+
+model ChatRoom {
+  id           String            @id @default(cuid())
+  name         String?
+  isDirect     Boolean           @default(true) @map("is_direct")
+  createdAt    DateTime          @default(now()) @map("created_at")
+  updatedAt    DateTime          @updatedAt @map("updated_at")
+
+  participants ChatParticipant[]
+  messages     ChatMessage[]
+
+  @@map("chat_rooms")
+}
+
+model ChatParticipant {
+  id         String   @id @default(cuid())
+  roomId     String   @map("room_id")
+  userId     String   @map("user_id")
+  joinedAt   DateTime @default(now()) @map("joined_at")
+  lastReadAt DateTime @default(now()) @map("last_read_at")
+
+  room       ChatRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, userId])
+  @@index([userId])
+  @@map("chat_participants")
+}
+
+model ChatMessage {
+  id        String            @id @default(cuid())
+  roomId    String            @map("room_id")
+  senderId  String            @map("sender_id")
+  content   String
+  status    ChatMessageStatus @default(SENT)
+  createdAt DateTime          @default(now()) @map("created_at")
+  updatedAt DateTime          @updatedAt @map("updated_at")
+
+  room      ChatRoom          @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sender    User              @relation("MessagesSent", fields: [senderId], references: [id])
+
+  @@index([roomId])
+  @@index([senderId])
+  @@index([createdAt])
+  @@map("chat_messages")
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String           @map("user_id")
+  type      NotificationType
+  title     String
+  body      String
+  data      Json?
+  isRead    Boolean          @default(false) @map("is_read")
+  readAt    DateTime?        @map("read_at")
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([isRead])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?  @map("actor_id")
+  action     String
+  resource   String
+  resourceId String?  @map("resource_id")
+  metadata   Json?
+  ipAddress  String?  @map("ip_address")
+  userAgent  String?  @map("user_agent")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([actorId])
+  @@index([action])
+  @@index([resource, resourceId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
